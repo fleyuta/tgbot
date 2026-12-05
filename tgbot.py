@@ -1,6 +1,7 @@
 from config import TOKEN
 from telebot import types
 import telebot
+from keyboard import main_menu, city_menu
 
 bot = telebot.TeleBot(TOKEN)
 
@@ -55,6 +56,42 @@ def on_contact(m):
 @bot.message_handler(content_types=["location"])
 def on_location(m):
     bot.send_message(m.chat.id, f"{m.location.latitude}, {m.location.longitude}")
+
+@bot.callback_query_handler(func=lambda call: True)
+def on_click(call):
+    if call.data == "like":
+        bot.answer_callback_query(call.id, "Дякуємо!")
+    elif call.data == "dislike":
+        bot.answer_callback_query(call.id, "Ми виправимось", show_alert=True)
+ 
+    bot.send_message(call.message.chat.id, "Відповідь прийнято")
+    
+CITIES = ["Дніпро", "Київ", "Львів", "Одеса", "Харків"]
+ 
+def cities_markup():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    buttons = [types.InlineKeyboardButton(c, callback_data=f"city_{c}") for c in CITIES]
+    markup.add(*buttons)
+    return markup
+ 
+@bot.callback_query_handler(func=lambda c: c.data.startswith("city_"))
+def on_city(c):
+    city = c.data.split("_")[1]
+    bot.answer_callback_query(c.id)
+    bot.send_message(c.message.chat.id, get_weather(city))
+
+@bot.message_handler(commands=["start"])
+def start(m):
+    bot.send_message(m.chat.id, "Головне меню", reply_markup=main_menu())
+ 
+@bot.message_handler(func=lambda m: m.text == "Погода")
+def ask_city(m):
+    bot.send_message(m.chat.id, "Оберіть місто:", reply_markup=city_menu())
+ 
+@bot.callback_query_handler(func=lambda c: c.data.startswith("city_"))
+def show_weather(c):
+    bot.answer_callback_query(c.id)
+    bot.send_message(c.message.chat.id, get_weather(c.data[5:]))
 
 @bot.message_handler()
 def echo(message):
