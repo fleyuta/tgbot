@@ -1,12 +1,12 @@
 import asyncio
 import random
 from pathlib import Path
-import aiohttp
 from telebot import types
 from telebot.async_telebot import AsyncTeleBot
 from telebot.types import InputMediaPhoto
 from config import TOKEN
 from keyboard import *
+from states import user_state, user_data, reset, in_state
 
 bot = AsyncTeleBot(TOKEN)
 
@@ -20,7 +20,15 @@ CATS = [
     {"file": BASE / "IMAGES" / "cat3.jpg", "title": "Чорний кіт"},
 ]
 
-file_ids = {}
+QUESTIONS = [
+    {"q": "Столиця України?", "a": "київ"},
+    {"q": "2 + 2 = ?", "a": "4"},
+    {"q": "Мова, якою ми пишемо бота?", "a": "python"},
+    {"q": "Скільки днів у тижні?", "a": "7"},
+    {"q": "Скільки фото може бути в одному альбомі?", "a": "10"},
+]
+
+quiz = {}
 clicks = {}
 
 def get_weather(city):
@@ -36,13 +44,11 @@ def gallery_kb(i):
     )
     return kb
 
-async def send_cached(chat_id, path):
-    if path in file_ids:
-        await bot.send_photo(chat_id, file_ids[path])
-    else:
-        with open(path, "rb") as photo:
-            msg = await bot.send_photo(chat_id, photo)
-        file_ids[path] = msg.photo[-1].file_id
+async def ask_city(chat_id, uid):
+    user_state[uid] = "ask_city"
+    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
+    kb.add("Дніпро", "Київ", "Львів")
+    await bot.send_message(chat_id, "Оберіть місто або напишіть своє:", reply_markup=kb)
 
 @bot.message_handler(commands=["start"])
 async def start(message):
@@ -57,8 +63,26 @@ async def start(message):
 async def help_cmd(message):
     await bot.send_message(
         message.chat.id,
-        "Команди: /start, /help, /close, /data, /random, /cats, /album, /gallery, /count"
+        "Команди: /start, /help, /close, /data, /random, /cats, /album, /gallery, /count, /survey, /quiz, /cancel"
     )
+
+@bot.message_handler(commands=["cancel"])
+async def cancel(m):
+    reset(m.from_user.id)
+    quiz.pop(m.from_user.id, None)
+    await bot.send_message(m.chat.id, "Діалог скасовано. Щоб почати знову: /survey або /quiz", reply_markup=types.ReplyKeyboardRemove())
+
+@bot.message_handler(commands=["survey"])
+async def survey_start(m):
+    uid = m.from_user.id
+    user_state[uid] = "ask_name"
+    user_data[uid] = {}
+    await bot.send_message(m.chat.id, "Як вас звати?")
+
+@bot.message_handler(commands=["quiz"])
+async def quiz_start(m):
+    quiz[m.from_user.id] = {"i": 0, "score": 0}
+    await bot.send_message(m.chat.id, QUESTIONS[0]["q"])
 
 @bot.message_handler(commands=["count"])
 async def count_imgs(message):
@@ -66,9 +90,6 @@ async def count_imgs(message):
 
 @bot.message_handler(commands=["random"])
 async def random_cat(message):
-    if not IMAGES:
-        await bot.send_message(message.chat.id, "Папка IMAGES порожня!")
-        return
     path = random.choice(IMAGES)
     with open(path, "rb") as photo:
         await bot.send_photo(message.chat.id, photo)
@@ -82,9 +103,6 @@ async def send_cats(message):
 
 @bot.message_handler(commands=["album"])
 async def album(message):
-    if len(IMAGES) < 3:
-        await bot.send_message(message.chat.id, "Для альбому потрібно мінімум 3 картинки в папці IMAGES.")
-        return
     paths = random.sample(IMAGES, 3)
     media = [InputMediaPhoto(open(p, "rb")) for p in paths]
     media[0].caption = "Випадкова добірка"
@@ -92,9 +110,6 @@ async def album(message):
 
 @bot.message_handler(commands=["gallery"])
 async def gallery(m):
-    if not IMAGES:
-        await bot.send_message(m.chat.id, "У папці IMAGES немає картинок.")
-        return
     with open(IMAGES[0], "rb") as photo:
         await bot.send_photo(m.chat.id, photo, reply_markup=gallery_kb(0))
 
@@ -120,8 +135,61 @@ async def poll(m):
     )
     await bot.send_message(m.chat.id, "Як вам урок?", reply_markup=markup)
 
+@bot.message_handler(func=in_state("ask_name"))
+async def got_name(m):
+    if m.text.isdigit():
+        await bot.send_message(m.chat.id, "Введіть ім'я текстом!")
+        return
+    uid = m.from_user.id
+    user_data[uid]["name"] = m.text
+    user_state[uid] = "ask_age"
+    await bot.send_message(m.chat.id, f"Приємно, {m.text}! Скільки вам років?")
+
+@bot.message_handler(func=in_state("ask_age"))
+async def got_age(m):
+    uid = m.from_user.id
+    if not m.text.isdigit() or not 5 <= int(m.text) <= 100:
+        await bot.send_message(m.chat.id, "Введіть вік числом від 5 до 100")
+        return
+    user_data[uid]["age"] = int(m.text)
+    await ask_city(m.chat.id, uid)
+
+@bot.message_handler(func=in_state("ask_city"))
+async def got_city(m):
+    if m.text.isdigit():
+        await bot.send_message(m.chat.id, "Введіть місто текстом!")
+        return
+    uid = m.from_user.id
+    user_data[uid]["city"] = m.text
+    user_state[uid] = "ask_hobby"
+    await bot.send_message(m.chat.id, "Яке ваше хобі?", reply_markup=types.ReplyKeyboardRemove())
+
+@bot.message_handler(func=in_state("ask_hobby"))
+async def got_hobby(m):
+    if m.text.isdigit():
+        await bot.send_message(m.chat.id, "Введіть хобі текстом!")
+        return
+    uid = m.from_user.id
+    user_data[uid]["hobby"] = m.text
+    d = user_data[uid]
+    text = f"Ім'я: {d['name']}\nВік: {d['age']}\nМісто: {d['city']}\nХобі: {d['hobby']}"
+    await bot.send_message(m.chat.id, "Анкета готова:\n" + text)
+    reset(uid)
+
+@bot.message_handler(func=lambda m: m.from_user.id in quiz)
+async def quiz_answer(m):
+    s = quiz[m.from_user.id]
+    if m.text.strip().lower() == QUESTIONS[s["i"]]["a"]:
+        s["score"] += 1
+    s["i"] += 1
+    if s["i"] < len(QUESTIONS):
+        await bot.send_message(m.chat.id, QUESTIONS[s["i"]]["q"])
+    else:
+        await bot.send_message(m.chat.id, f"Кінець! Балів: {s['score']} з {len(QUESTIONS)}")
+        del quiz[m.from_user.id]
+
 @bot.message_handler(func=lambda m: m.text == "Погода")
-async def ask_city(m):
+async def ask_weather_city(m):
     await bot.send_message(m.chat.id, "Оберіть місто:", reply_markup=city_menu())
 
 @bot.message_handler(func=lambda m: m.text == "Wikipedia")
@@ -185,4 +253,3 @@ async def echo(message):
     await bot.reply_to(message, message.text)
 
 asyncio.run(bot.polling(none_stop=True))
-print("jgjkbjjdb")
