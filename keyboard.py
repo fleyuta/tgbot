@@ -1,18 +1,12 @@
 import telebot
-from telebot import types
+from telebot import *
+from images import IMAGES
 
 
 DOCS_URL = "https://core.telegram.org/bots/api"
  
-@bot.message_handler(commands=["poll"])
-def poll(m):
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(
-        types.InlineKeyboardButton("Круто", callback_data="like"),
-        types.InlineKeyboardButton("Нудно", callback_data="dislike"))
-    url_btn = types.InlineKeyboardButton("Документація", url=DOCS_URL)
-    markup.add(url_btn)
-    bot.send_message(m.chat.id, "Як вам урок?", reply_markup=markup)
+
+
     
 clicks = {}
  
@@ -21,14 +15,24 @@ def counter_kb(n):
     kb.add(types.InlineKeyboardButton(f"Натиснуто: {n}", callback_data="plus"))
     return kb
  
-@bot.callback_query_handler(func=lambda c: c.data == "plus")
-def plus(c):
-    n = clicks.get(c.message.message_id, 0) + 1
-    clicks[c.message.message_id] = n
-    bot.answer_callback_query(c.id)
-    bot.edit_message_reply_markup(c.message.chat.id, c.message.message_id,
-                                  reply_markup=counter_kb(n))
- 
+CITIES = ["Дніпро", "Київ", "Львів", "Одеса", "Харків"]
+        
+def cities_markup():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    buttons = [types.InlineKeyboardButton(c, callback_data=f"city_{c}") for c in CITIES]
+    markup.add(*buttons)
+    return markup
+
+def gallery_kb(i):
+    prev_i = (i - 1) % len(IMAGES)
+    next_i = (i + 1) % len(IMAGES)
+    kb = types.InlineKeyboardMarkup()
+    kb.row(
+        types.InlineKeyboardButton("Назад", callback_data=f"img_{prev_i}"),
+        types.InlineKeyboardButton("Далі", callback_data=f"img_{next_i}")
+    )
+    return kb
+
 def main_menu():
     kb = types.ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row("Погода", "Wikipedia")
