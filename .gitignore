@@ -1,0 +1,4 @@
+config.py
+data/
+downloads/
+__pycache__/
